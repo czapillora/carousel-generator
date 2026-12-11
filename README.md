@@ -9,7 +9,11 @@ npm install
 npm run dev
 ```
 
-Then open the address it prints (usually http://localhost:5173). `npm run build` makes a static site in `dist/` that you can host anywhere (Netlify, Vercel, GitHub Pages).
+Then open the address it prints (usually http://localhost:5173). `npm run build` makes a static site in `dist/` that you can host anywhere.
+
+## Publish on GitHub Pages
+
+Every push to `main` builds the app and publishes it with `.github/workflows/deploy.yml`. Switch it on once: in the repository go to **Settings → Pages**, and under **Build and deployment → Source** choose **GitHub Actions**. Then run the workflow from the **Actions** tab (Deploy to GitHub Pages → Run workflow), or push any change. The app appears at `https://<your-user>.github.io/<repo-name>/`.
 
 ## What it does
 
