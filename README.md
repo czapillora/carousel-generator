@@ -1,0 +1,29 @@
+# Carousel Generator
+
+A standalone web app for making Instagram and LinkedIn carousels. Everything runs in the browser, with no server or account.
+
+## Run it
+
+```bash
+npm install
+npm run dev
+```
+
+Then open the address it prints (usually http://localhost:5173). `npm run build` makes a static site in `dist/` that you can host anywhere (Netlify, Vercel, GitHub Pages).
+
+## What it does
+
+- **Write with AI**: give a topic, slide count (3–15), format, tone, language (26 to choose from) and audience. Claude writes the hook, the slides, the call to action, a caption and hashtags. It needs your own Anthropic API key (AI settings), which goes only from your browser to Anthropic.
+- **From my points**: one line per slide, no AI needed.
+- **Brand kit**: logo, handle, 4 brand colors and brand fonts, saved in your browser and reusable on every carousel.
+- **Look**: 20 color themes plus your Brand theme, 8 font pairings, 4 sizes (4:5, 1:1, 9:16, 1.91:1), left or centered text, decorations, text size, and toggles for slide numbers, the swipe hint, handle and logo, and a progress bar. "Shuffle look" picks a random combination.
+- **Slides**: cover, content, quote and call-to-action types. Edit, reorder, add, duplicate or delete slides. Add a photo as a full background or above the text, or put one photo behind every slide.
+- **Downloads**: one PNG, all PNGs in a ZIP (with caption.txt), a PDF for LinkedIn document posts, and a video (MP4 or WebM, depending on the browser) with slide, fade or zoom transitions for Reels, TikTok or Stories.
+- Links to search free stock photos on Unsplash, Pexels and Pixabay.
+- Your work saves automatically in the browser.
+
+## Notes
+
+- The AI uses Claude Opus 5.5 at medium effort, with refusal fallbacks on. Change it in `src/claude.ts`.
+- Photos are shrunk to 1600 px so projects fit in browser storage. If they still don't fit, the app tells you, and only the photos are left out of the saved copy.
+- Fonts are bundled with the app (via Fontsource), so exports look the same offline.
