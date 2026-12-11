@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { FONT_FAMILIES } from './data';
 import { readImageFile } from './export';
 import { drawSlide, loadImg, type ResolvedLook } from './render';
-import type { BrandKit, Slide } from './types';
+import { PROVIDERS } from './photos';
+import type { BrandKit, PhotoProvider, PhotoSettings, Slide } from './types';
 
 /** Draws one slide at full resolution and lets CSS scale it down. */
 export function SlideCanvas({ rl, slides, i, width }: { rl: ResolvedLook; slides: Slide[]; i: number; width: number }) {
@@ -165,8 +166,9 @@ type SettingsProps = {
   open: boolean;
   apiKey: string;
   remembered: boolean;
+  photos: PhotoSettings;
   onClose: () => void;
-  onSave: (key: string, remember: boolean) => void;
+  onSave: (key: string, remember: boolean, photos: PhotoSettings) => void;
 };
 
 export function SettingsDialog(props: SettingsProps) {
@@ -177,12 +179,14 @@ export function SettingsDialog(props: SettingsProps) {
   );
 }
 
-function SettingsForm({ apiKey, remembered, onClose, onSave }: SettingsProps) {
+function SettingsForm({ apiKey, remembered, photos, onClose, onSave }: SettingsProps) {
   const [key, setKey] = useState(apiKey);
   const [remember, setRemember] = useState(remembered);
+  const [ps, setPs] = useState(photos);
   return (
     <>
-      <h2 id="settings-title">AI settings</h2>
+      <h2 id="settings-title">Settings</h2>
+      <h3 style={{ fontSize: 16 }}>AI writing (Claude)</h3>
       <p className="hint">
         AI writing uses Claude through your own Anthropic API key. The key goes straight from this browser to Anthropic and nowhere
         else. Create one at{' '}
@@ -195,11 +199,37 @@ function SettingsForm({ apiKey, remembered, onClose, onSave }: SettingsProps) {
       </div>
       <Check label="Remember on this device" checked={remember} onChange={setRemember} />
       <p className="hint">Unticked, the key is forgotten when you close this tab. Only remember it on a computer you alone use.</p>
+
+      <h3 style={{ fontSize: 16, marginTop: 8 }}>Stock photos</h3>
+      <p className="hint">
+        Photos come from a free library with no watermarks. Each needs a free key, made in a minute after signing up:{' '}
+        <a href={PROVIDERS.pexels.keyUrl} target="_blank" rel="noopener noreferrer">Pexels key</a> or{' '}
+        <a href={PROVIDERS.pixabay.keyUrl} target="_blank" rel="noopener noreferrer">Pixabay key</a> (shown on that page once you are
+        logged in). Photo keys are kept on this device.
+      </p>
+      <div className="stack">
+        <label className="label" htmlFor="ph-provider">Photo library</label>
+        <select id="ph-provider" className="field" value={ps.provider} onChange={(e) => setPs({ ...ps, provider: e.target.value as PhotoProvider })}>
+          <option value="pexels">Pexels</option>
+          <option value="pixabay">Pixabay</option>
+        </select>
+      </div>
+      <div className="split">
+        <div className="stack">
+          <label className="label" htmlFor="ph-pexels">Pexels API key</label>
+          <input id="ph-pexels" className="field" type="password" autoComplete="off" value={ps.pexelsKey} onChange={(e) => setPs({ ...ps, pexelsKey: e.target.value.trim() })} />
+        </div>
+        <div className="stack">
+          <label className="label" htmlFor="ph-pixabay">Pixabay API key</label>
+          <input id="ph-pixabay" className="field" type="password" autoComplete="off" value={ps.pixabayKey} onChange={(e) => setPs({ ...ps, pixabayKey: e.target.value.trim() })} />
+        </div>
+      </div>
+
       <div className="row" style={{ justifyContent: 'space-between' }}>
-        <button type="button" className="btn ghost" onClick={() => onSave('', false)} disabled={!apiKey}>Forget key</button>
+        <button type="button" className="btn ghost" onClick={() => onSave('', false, { provider: ps.provider, pexelsKey: '', pixabayKey: '' })} disabled={!apiKey && !photos.pexelsKey && !photos.pixabayKey}>Forget all keys</button>
         <div className="row">
           <button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
-          <button type="button" className="btn" onClick={() => onSave(key, remember)}>Save</button>
+          <button type="button" className="btn" onClick={() => onSave(key, remember, ps)}>Save</button>
         </div>
       </div>
     </>

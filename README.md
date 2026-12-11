@@ -17,7 +17,8 @@ Every push to `main` builds the app and publishes it with `.github/workflows/dep
 
 ## What it does
 
-- **Write with AI**: give a topic, slide count (3–15), format, tone, language (26 to choose from) and audience. Claude writes the hook, the slides, the call to action, a caption and hashtags. It needs your own Anthropic API key (AI settings), which goes only from your browser to Anthropic.
+- **From a prompt**: describe the carousel in your own words (topic, number of slides, language, tone, colors, fonts, size, photos, last-slide message). Claude plans every slide, picks the look and a stock photo search for each slide, and writes a caption with hashtags. The app then downloads matching photos from Pexels or Pixabay (free, no watermarks, no credit line required) straight into the slides. Nothing needs editing, though you can fine-tune any slide or press "Try another photo".
+- **Keys**: AI writing needs your own Anthropic API key. Automatic photos need a free [Pexels](https://www.pexels.com/api/) or [Pixabay](https://pixabay.com/api/docs/) API key. Add both under Settings. They stay in your browser.
 - **From my points**: one line per slide, no AI needed.
 - **Brand kit**: logo, handle, 4 brand colors and brand fonts, saved in your browser and reusable on every carousel.
 - **Look**: 20 color themes plus your Brand theme, 8 font pairings, 4 sizes (4:5, 1:1, 9:16, 1.91:1), left or centered text, decorations, text size, and toggles for slide numbers, the swipe hint, handle and logo, and a progress bar. "Shuffle look" picks a random combination.

@@ -75,10 +75,12 @@ export const TEMPLATES: Template[] = [
   { id: 'story', label: 'Story', kick: 'Part', hook: (_n, t) => `What ${t} taught me`, sub: 'A short story in slides.' },
 ];
 
-export const TONES = ['Friendly', 'Professional', 'Bold', 'Witty', 'Inspiring', 'Educational', 'Casual'];
+export const AUTO = 'Match my prompt';
+
+export const TONES = [AUTO, 'Friendly', 'Professional', 'Bold', 'Witty', 'Inspiring', 'Educational', 'Casual'];
 
 export const LANGUAGES = [
-  'English', 'Spanish', 'Portuguese', 'French', 'German', 'Italian', 'Dutch', 'Swedish', 'Danish',
+  AUTO, 'English', 'Spanish', 'Portuguese', 'French', 'German', 'Italian', 'Dutch', 'Swedish', 'Danish',
   'Norwegian', 'Finnish', 'Polish', 'Turkish', 'Russian', 'Ukrainian', 'Arabic', 'Hebrew', 'Hindi',
   'Indonesian', 'Filipino (Tagalog)', 'Vietnamese', 'Thai', 'Japanese', 'Korean', 'Chinese (Simplified)',
   'Chinese (Traditional)',
@@ -91,13 +93,16 @@ export const DEFAULT_POINTS =
   'Follow up once: A short, specific note after applying keeps you on the radar.';
 
 export const DEFAULT_CONTENT: ContentSettings = {
+  prompt: '',
+  autoPhotos: true,
+  autoLook: true,
   topic: 'job search',
   template: 'tips',
   points: DEFAULT_POINTS,
-  cta: 'Save this for your next application',
-  slideCount: 7,
-  tone: 'Friendly',
-  language: 'English',
+  cta: '',
+  slideCount: 0,
+  tone: AUTO,
+  language: AUTO,
   audience: '',
   notes: '',
 };

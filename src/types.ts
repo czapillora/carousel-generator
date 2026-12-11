@@ -9,6 +9,23 @@ export interface Slide {
   body: string;
   img: string; // data URL, '' when none
   imgMode: ImageMode;
+  photoQuery?: string; // stock photo search the AI chose for this slide
+  photoOffset?: number; // which search result is shown, for "Try another photo"
+  credit?: PhotoCredit;
+}
+
+export interface PhotoCredit {
+  name: string;
+  link: string;
+  source: string;
+}
+
+export type PhotoProvider = 'pexels' | 'pixabay';
+
+export interface PhotoSettings {
+  provider: PhotoProvider;
+  pexelsKey: string;
+  pixabayKey: string;
 }
 
 export interface Theme {
@@ -65,11 +82,14 @@ export interface BrandKit {
 }
 
 export interface ContentSettings {
+  prompt: string; // the one-prompt brief for AI
+  autoPhotos: boolean; // add stock photos automatically
+  autoLook: boolean; // let AI choose colors, fonts and size
   topic: string;
   template: string;
   points: string;
   cta: string;
-  slideCount: number;
+  slideCount: number; // 0 = let the prompt decide
   tone: string;
   language: string;
   audience: string;

@@ -1,6 +1,6 @@
 import { DEFAULT_BRAND, DEFAULT_CONTENT, DEFAULT_LOOK } from './data';
 import { buildFromPoints } from './generate';
-import type { BrandKit, Project } from './types';
+import type { BrandKit, PhotoSettings, Project } from './types';
 
 const PROJECT_KEY = 'carousel-studio.project.v1';
 const BRAND_KEY = 'carousel-studio.brand.v1';
@@ -71,4 +71,19 @@ export function saveApiKey(key: string, remember: boolean) {
 
 export function apiKeyRemembered() {
   return !!localStorage.getItem(API_KEY);
+}
+
+const PHOTO_KEY = 'carousel-studio.photos.v1';
+
+export function loadPhotoSettings(): PhotoSettings {
+  const p = read<PhotoSettings>(PHOTO_KEY);
+  return { provider: 'pexels', pexelsKey: '', pixabayKey: '', ...(p ?? {}) };
+}
+
+export function savePhotoSettings(p: PhotoSettings) {
+  try {
+    localStorage.setItem(PHOTO_KEY, JSON.stringify(p));
+  } catch {
+    /* storage full: keys stay for this visit only */
+  }
 }

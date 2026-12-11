@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BrandKitDialog, Check, SettingsDialog, SlideCanvas } from './components';
-import { FONTS, LANGUAGES, SIZES, TEMPLATES, THEMES, TONES, find } from './data';
+import { AUTO, FONTS, LANGUAGES, SIZES, TEMPLATES, THEMES, TONES, find } from './data';
 import { exportPdf, exportPng, exportVideo, exportZip, readImageFile, slugify, videoSupported, type Transition } from './export';
 import { AiError, generateWithAI } from './ai';
+import { PhotoError, fetchPhotoFor, orientationFor, photoKey } from './photos';
 import { buildCaption, buildFromPoints, makeSlide, newId } from './generate';
 import { resolveLook, type ResolvedLook } from './render';
-import { apiKeyRemembered, freshProject, loadApiKey, loadBrand, loadProject, saveApiKey, saveBrand, saveProject } from './storage';
+import { apiKeyRemembered, freshProject, loadApiKey, loadBrand, loadPhotoSettings, loadProject, saveApiKey, saveBrand, savePhotoSettings, saveProject } from './storage';
 import type { BrandKit, ContentSettings, Decoration, LookSettings, Project, Slide, SlideKind } from './types';
 
 type Status = { text: string; error?: boolean };
@@ -17,6 +18,8 @@ export default function App() {
   const [status, setStatus] = useState<Status>({ text: '' });
   const [rl, setRl] = useState<ResolvedLook | null>(null);
   const [apiKey, setApiKey] = useState(loadApiKey);
+  const [photoSettings, setPhotoSettings] = useState(loadPhotoSettings);
+  const searchRef = useRef<HTMLInputElement>(null);
   const [mode, setMode] = useState<'ai' | 'points'>('ai');
   const [busy, setBusy] = useState<'' | 'ai' | 'export'>('');
   const [progress, setProgress] = useState<number | null>(null);
@@ -74,28 +77,137 @@ export default function App() {
     say('Slides built from your points.');
   };
 
+  const photosReady = !!photoKey(photoSettings);
+
+  /** Fills slides with stock photos, one at a time, so the preview updates as they arrive. */
+  const addPhotos = async (target: Slide[], wanted: boolean[], sizeId: string, signal: AbortSignal) => {
+    const sz = find(SIZES, sizeId);
+    const orient = orientationFor(sz.w, sz.h);
+    const used = new Set<string>();
+    const todo = target.filter((_, i) => wanted[i]);
+    let added = 0;
+    let lastError = '';
+    for (let k = 0; k < todo.length; k++) {
+      if (signal.aborted) break;
+      const s = todo[k];
+      say(`Adding photos: ${k + 1} of ${todo.length}…`);
+      try {
+        const got = await fetchPhotoFor(photoSettings, s.photoQuery || s.title, orient, used);
+        if (!got) continue;
+        used.add(got.credit.link);
+        added++;
+        setProject((p) => ({
+          ...p,
+          slides: p.slides.map((x) => (x.id === s.id ? { ...x, img: got.img, credit: got.credit, photoOffset: 0 } : x)),
+        }));
+      } catch (e) {
+        lastError = e instanceof PhotoError ? e.message : 'A photo could not be added.';
+        if (e instanceof PhotoError && /key|reach|limit|would not let/.test(e.message)) break;
+      }
+      setProgress((k + 1) / todo.length);
+    }
+    return { added, total: todo.length, lastError };
+  };
+
   const generateAI = async () => {
     if (!apiKey) {
       setSettingsOpen(true);
-      say('Add your Anthropic API key to write with AI.');
+      say('Add your Anthropic API key in Settings to create carousels from a prompt.');
+      return;
+    }
+    if (!content.prompt.trim()) {
+      say('Describe the carousel you want in the prompt box first.', true);
+      document.getElementById('prompt')?.focus();
       return;
     }
     const ctrl = new AbortController();
     abortRef.current = ctrl;
     setBusy('ai');
-    say(`Writing ${content.slideCount} slides in ${content.language}…`);
+    say('Planning your carousel: slides, photos and look…');
     try {
       const out = await generateWithAI(apiKey, content, brand.handle, ctrl.signal);
-      // Keep photos the user already placed, slide by slide.
-      const merged = out.slides.map((s, i) => (slides[i]?.img ? { ...s, img: slides[i].img, imgMode: slides[i].imgMode } : s));
-      setProject((p) => ({ ...p, slides: merged, caption: out.caption }));
+      const sizeId = content.autoLook ? out.look.sizeId : look.sizeId;
+      setProject((p) => ({
+        ...p,
+        content: { ...p.content, topic: out.topic || p.content.topic },
+        look: content.autoLook ? { ...p.look, ...out.look } : p.look,
+        slides: out.slides,
+        caption: out.caption,
+      }));
       setSel(0);
-      say(`Done: ${merged.length} slides and a caption. Edit anything you like.`);
+      const wantsAny = out.wantsPhoto.some(Boolean);
+      if (!wantsAny) {
+        say(`Done: ${out.slides.length} slides and a caption.`);
+      } else if (!photosReady) {
+        say(`Done: ${out.slides.length} slides and a caption. To add stock photos automatically, add a free Pexels or Pixabay key in Settings, then press “Add photos to empty slides”.`);
+      } else {
+        setProgress(0);
+        const r = await addPhotos(out.slides, out.wantsPhoto, sizeId, ctrl.signal);
+        say(
+          r.added === r.total
+            ? `Done: ${out.slides.length} slides with ${r.added} stock photos, plus a caption.`
+            : `Done: ${out.slides.length} slides with ${r.added} of ${r.total} photos. ${r.lastError || 'Some searches found nothing.'}`,
+          r.added < r.total && !!r.lastError,
+        );
+      }
     } catch (e) {
       say(e instanceof AiError ? e.message : 'Something went wrong while writing. Please try again.', true);
     } finally {
       setBusy('');
+      setProgress(null);
       abortRef.current = null;
+    }
+  };
+
+  /** Adds photos to every slide that has a photo search but no photo yet. */
+  const addMissingPhotos = async () => {
+    if (!photosReady) {
+      setSettingsOpen(true);
+      say('Add a free Pexels or Pixabay key in Settings to add photos.');
+      return;
+    }
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+    setBusy('ai');
+    setProgress(0);
+    const wanted = slides.map((s) => !s.img);
+    const withQueries = slides.map((s) => ({ ...s, photoQuery: s.photoQuery || s.title }));
+    const r = await addPhotos(withQueries, wanted, look.sizeId, ctrl.signal);
+    say(r.added ? `Added ${r.added} photo${r.added === 1 ? '' : 's'}.` : r.lastError || 'No photos found.', !r.added);
+    setBusy('');
+    setProgress(null);
+    abortRef.current = null;
+  };
+
+  /** Swaps the selected slide's photo for the next search result. */
+  const anotherPhoto = async (query: string) => {
+    if (!photosReady) {
+      setSettingsOpen(true);
+      say('Add a free Pexels or Pixabay key in Settings to find photos.');
+      return;
+    }
+    const slide = s0;
+    const q = query.trim() || slide.photoQuery || slide.title;
+    const offset = q === slide.photoQuery ? (slide.photoOffset ?? 0) + 1 : 0;
+    const used = new Set(slides.filter((x) => x.id !== slide.id && x.credit).map((x) => x.credit!.link));
+    setBusy('ai');
+    say(`Finding a photo for “${q}”…`);
+    try {
+      const sz = find(SIZES, look.sizeId);
+      const got = await fetchPhotoFor(photoSettings, q, orientationFor(sz.w, sz.h), used, offset);
+      if (!got) {
+        say(`No photos found for “${q}”. Try other words.`, true);
+      } else {
+        setProject((p) => ({
+          ...p,
+          slides: p.slides.map((x) => (x.id === slide.id ? { ...x, img: got.img, credit: got.credit, photoQuery: q, photoOffset: offset } : x)),
+        }));
+        say(`New photo on slide ${cur + 1}.`);
+      }
+    } catch (e) {
+      say(e instanceof PhotoError ? e.message : 'The photo could not be added.', true);
+    } finally {
+      setBusy('');
     }
   };
 
@@ -128,7 +240,7 @@ export default function App() {
   const onPhoto = async (f: File | undefined) => {
     if (!f) return;
     try {
-      updSlide({ img: await readImageFile(f) });
+      updSlide({ img: await readImageFile(f), credit: undefined });
       say(`Photo added to slide ${cur + 1}.`);
     } catch (e) {
       say((e as Error).message, true);
@@ -138,7 +250,7 @@ export default function App() {
     if (!f) return;
     try {
       const img = await readImageFile(f);
-      setSlides(slides.map((s) => ({ ...s, img, imgMode: 'background' })));
+      setSlides(slides.map((s) => ({ ...s, img, imgMode: 'background', credit: undefined })));
       say('Photo added behind every slide.');
     } catch (e) {
       say((e as Error).message, true);
@@ -207,13 +319,13 @@ export default function App() {
         <div>
           <h1>Carousel Generator</h1>
           <p className="lede">
-            Describe a topic and let AI write the slides, or bring your own points. Pick a look, add photos, then download PNGs, a
-            LinkedIn PDF or a video.
+            Type one prompt and get a finished carousel: every slide written, styled and filled with free stock photos. Then
+            download PNGs, a LinkedIn PDF or a video.
           </p>
         </div>
         <div className="row">
           <button type="button" className="btn ghost" onClick={() => setBrandOpen(true)}>Brand kit</button>
-          <button type="button" className="btn ghost" onClick={() => setSettingsOpen(true)}>AI settings</button>
+          <button type="button" className="btn ghost" onClick={() => setSettingsOpen(true)}>Settings</button>
           <button type="button" className="btn ghost" onClick={startOver}>New carousel</button>
           <button type="button" className="btn" onClick={dlZip} disabled={busyNow || !rl}>Download all slides</button>
         </div>
@@ -226,80 +338,110 @@ export default function App() {
           {/* 1. Content */}
           <section className="card" aria-labelledby="h-content">
             <h2 id="h-content">1. Content</h2>
-            <div className="tabs" role="tablist" aria-label="How to write the slides">
-              <button type="button" role="tab" className="tab" aria-selected={mode === 'ai'} onClick={() => setMode('ai')}>Write with AI</button>
+            <div className="tabs" role="tablist" aria-label="How to make the slides">
+              <button type="button" role="tab" className="tab" aria-selected={mode === 'ai'} onClick={() => setMode('ai')}>From a prompt</button>
               <button type="button" role="tab" className="tab" aria-selected={mode === 'points'} onClick={() => setMode('points')}>From my points</button>
-            </div>
-            <div className="stack">
-              <label htmlFor="topic" className="label">Topic</label>
-              <input id="topic" className="field" value={content.topic} onChange={(e) => setContent({ topic: e.target.value })} />
-            </div>
-            <div className="stack">
-              <label htmlFor="tpl" className="label">Format</label>
-              <select id="tpl" className="field" value={content.template} onChange={(e) => setContent({ template: e.target.value })}>
-                {TEMPLATES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
-              </select>
             </div>
 
             {mode === 'ai' ? (
               <>
                 <div className="stack">
-                  <label htmlFor="count" className="label">Number of slides: {content.slideCount}</label>
-                  <input id="count" type="range" min={3} max={15} value={content.slideCount} onChange={(e) => setContent({ slideCount: +e.target.value })} />
+                  <label htmlFor="prompt" className="label">Describe your carousel</label>
+                  <textarea
+                    id="prompt"
+                    className="field"
+                    rows={7}
+                    aria-describedby="prompt-hint"
+                    value={content.prompt}
+                    placeholder={'e.g. 7 slides for Instagram on how to negotiate a higher salary, for women returning to work. Warm, encouraging tone. Calm beige colors, elegant serif headlines, a photo on every slide. End with “Follow for weekly career tips”.'}
+                    onChange={(e) => setContent({ prompt: e.target.value })}
+                  />
+                  <p id="prompt-hint" className="hint">
+                    Say what it is about and anything you want: number of slides, language, tone, colors, fonts, size, photos and the
+                    last-slide message. AI writes every slide, picks the look and adds free stock photos with no watermark.
+                  </p>
                 </div>
-                <div className="split">
-                  <div className="stack">
-                    <label htmlFor="tone" className="label">Tone</label>
-                    <select id="tone" className="field" value={content.tone} onChange={(e) => setContent({ tone: e.target.value })}>
-                      {TONES.map((t) => <option key={t}>{t}</option>)}
-                    </select>
+                <div className="checks">
+                  <Check label="Add stock photos" checked={content.autoPhotos} onChange={(v) => setContent({ autoPhotos: v })} />
+                  <Check label="Let AI pick colors, fonts and size" checked={content.autoLook} onChange={(v) => setContent({ autoLook: v })} />
+                </div>
+                <details>
+                  <summary className="label" style={{ cursor: 'pointer', minHeight: 32 }}>More options (optional)</summary>
+                  <div className="stack" style={{ gap: 14, marginTop: 10 }}>
+                    <div className="split">
+                      <div className="stack">
+                        <label htmlFor="count" className="label">Slides</label>
+                        <select id="count" className="field" value={content.slideCount} onChange={(e) => setContent({ slideCount: +e.target.value })}>
+                          <option value={0}>{AUTO}</option>
+                          {Array.from({ length: 13 }, (_, k) => k + 3).map((k) => <option key={k} value={k}>{k}</option>)}
+                        </select>
+                      </div>
+                      <div className="stack">
+                        <label htmlFor="tone" className="label">Tone</label>
+                        <select id="tone" className="field" value={content.tone} onChange={(e) => setContent({ tone: e.target.value })}>
+                          {TONES.map((t) => <option key={t}>{t}</option>)}
+                        </select>
+                      </div>
+                    </div>
+                    <div className="stack">
+                      <label htmlFor="lang" className="label">Language</label>
+                      <select id="lang" className="field" value={content.language} onChange={(e) => setContent({ language: e.target.value })}>
+                        {LANGUAGES.map((l) => <option key={l}>{l}</option>)}
+                      </select>
+                    </div>
+                    <div className="stack">
+                      <label htmlFor="cta-ai" className="label">Last-slide call to action</label>
+                      <input id="cta-ai" className="field" value={content.cta} placeholder="Leave empty to let AI write it" onChange={(e) => setContent({ cta: e.target.value })} />
+                    </div>
                   </div>
-                  <div className="stack">
-                    <label htmlFor="lang" className="label">Language</label>
-                    <select id="lang" className="field" value={content.language} onChange={(e) => setContent({ language: e.target.value })}>
-                      {LANGUAGES.map((l) => <option key={l}>{l}</option>)}
-                    </select>
+                </details>
+                <div className="row">
+                  {busy === 'ai' ? (
+                    <button type="button" className="btn ghost" onClick={() => abortRef.current?.abort()}>Cancel</button>
+                  ) : (
+                    <button type="button" className="btn" onClick={generateAI} disabled={busyNow}>Create carousel</button>
+                  )}
+                  <span className="hint">
+                    {!apiKey
+                      ? 'Needs your Anthropic API key (Settings).'
+                      : content.autoPhotos && !photosReady
+                        ? 'Add a free Pexels or Pixabay key in Settings for photos.'
+                        : 'Replaces the current slides.'}
+                  </span>
+                </div>
+                {busy === 'ai' && progress !== null && (
+                  <div className="progress" role="progressbar" aria-label="Adding photos" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress * 100)}>
+                    <span style={{ width: `${Math.round(progress * 100)}%` }} />
                   </div>
-                </div>
-                <div className="stack">
-                  <label htmlFor="aud" className="label">Who is it for? (optional)</label>
-                  <input id="aud" className="field" value={content.audience} placeholder="e.g. new graduates, small business owners" onChange={(e) => setContent({ audience: e.target.value })} />
-                </div>
-                <div className="stack">
-                  <label htmlFor="ai-points" className="label">Points to include (optional)</label>
-                  <textarea id="ai-points" className="field" rows={4} value={content.points} onChange={(e) => setContent({ points: e.target.value })} />
-                </div>
-                <div className="stack">
-                  <label htmlFor="notes" className="label">Anything else? (optional)</label>
-                  <input id="notes" className="field" value={content.notes} placeholder="e.g. mention my free guide, keep it under 10 words a slide" onChange={(e) => setContent({ notes: e.target.value })} />
-                </div>
+                )}
               </>
             ) : (
-              <div className="stack">
-                <label htmlFor="points" className="label">Key points, one per line</label>
-                <textarea id="points" className="field" rows={7} aria-describedby="points-hint" value={content.points} onChange={(e) => setContent({ points: e.target.value })} />
-                <p id="points-hint" className="hint">Each line becomes a slide. Add a colon to split a headline from its detail, like “Headline: supporting line”.</p>
-              </div>
+              <>
+                <div className="stack">
+                  <label htmlFor="topic" className="label">Topic</label>
+                  <input id="topic" className="field" value={content.topic} onChange={(e) => setContent({ topic: e.target.value })} />
+                </div>
+                <div className="stack">
+                  <label htmlFor="tpl" className="label">Format</label>
+                  <select id="tpl" className="field" value={content.template} onChange={(e) => setContent({ template: e.target.value })}>
+                    {TEMPLATES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+                  </select>
+                </div>
+                <div className="stack">
+                  <label htmlFor="points" className="label">Key points, one per line</label>
+                  <textarea id="points" className="field" rows={7} aria-describedby="points-hint" value={content.points} onChange={(e) => setContent({ points: e.target.value })} />
+                  <p id="points-hint" className="hint">Each line becomes a slide. Add a colon to split a headline from its detail, like “Headline: supporting line”.</p>
+                </div>
+                <div className="stack">
+                  <label htmlFor="cta" className="label">Last-slide call to action</label>
+                  <input id="cta" className="field" value={content.cta} onChange={(e) => setContent({ cta: e.target.value })} />
+                </div>
+                <div className="row">
+                  <button type="button" className="btn" onClick={generateFromPoints} disabled={busyNow}>Generate slides</button>
+                  <button type="button" className="btn ghost" onClick={addMissingPhotos} disabled={busyNow}>Add photos</button>
+                </div>
+              </>
             )}
-
-            <div className="stack">
-              <label htmlFor="cta" className="label">Last-slide call to action</label>
-              <input id="cta" className="field" value={content.cta} onChange={(e) => setContent({ cta: e.target.value })} />
-            </div>
-            <div className="row">
-              {mode === 'ai' ? (
-                busy === 'ai' ? (
-                  <button type="button" className="btn ghost" onClick={() => abortRef.current?.abort()}>Cancel</button>
-                ) : (
-                  <button type="button" className="btn" onClick={generateAI} disabled={busyNow}>Write my carousel</button>
-                )
-              ) : (
-                <button type="button" className="btn" onClick={generateFromPoints} disabled={busyNow}>Generate slides</button>
-              )}
-              <span className="hint">
-                {mode === 'ai' && !apiKey ? 'Needs your Anthropic API key (AI settings).' : 'Replaces the current slide text.'}
-              </span>
-            </div>
           </section>
 
           {/* 2. Look */}
@@ -396,7 +538,7 @@ export default function App() {
           {/* 3. Edit slide */}
           {s0 && (
             <section className="card" aria-labelledby="h-edit">
-              <h2 id="h-edit">3. Edit slide {cur + 1} of {n}</h2>
+              <h2 id="h-edit">3. Fine-tune slide {cur + 1} of {n} (optional)</h2>
               <div className="split">
                 <div className="stack">
                   <label htmlFor="s-kind" className="label">Slide type</label>
@@ -421,9 +563,29 @@ export default function App() {
                 <textarea id="s-body" className="field" rows={3} value={s0.body} onChange={(e) => updSlide({ body: e.target.value })} />
               </div>
               <div className="stack">
-                <label htmlFor="s-photo" className="label">Photo</label>
-                <input id="s-photo" className="field" type="file" accept="image/*" aria-describedby="photo-hint" onChange={(e) => { onPhoto(e.target.files?.[0]); e.target.value = ''; }} />
-                <p id="photo-hint" className="hint">Download a free photo from the links on the right, then choose it here.</p>
+                <label htmlFor="s-search" className="label">Stock photo</label>
+                <div className="row tight">
+                  <input
+                    key={s0.id}
+                    id="s-search"
+                    ref={searchRef}
+                    className="field"
+                    style={{ flex: '1 1 180px', width: 'auto' }}
+                    defaultValue={s0.photoQuery ?? ''}
+                    placeholder={s0.title}
+                    onKeyDown={(e) => { if (e.key === 'Enter') anotherPhoto(e.currentTarget.value); }}
+                  />
+                  <button type="button" className="btn ghost" onClick={() => anotherPhoto(searchRef.current?.value ?? '')} disabled={busyNow}>
+                    {s0.img ? 'Try another photo' : 'Find photo'}
+                  </button>
+                </div>
+                {s0.img && s0.credit && (
+                  <p className="hint">
+                    Photo by <a href={s0.credit.link} target="_blank" rel="noopener noreferrer">{s0.credit.name}</a> on {s0.credit.source}
+                  </p>
+                )}
+                <label htmlFor="s-photo" className="hint" style={{ marginTop: 6 }}>Or upload your own photo:</label>
+                <input id="s-photo" className="field" type="file" accept="image/*" onChange={(e) => { onPhoto(e.target.files?.[0]); e.target.value = ''; }} />
                 {s0.img && (
                   <div className="row tight">
                     <span className="label" id="lbl-place">Placement</span>
@@ -451,7 +613,12 @@ export default function App() {
           <section className="card" aria-labelledby="h-preview">
             <div className="card-head">
               <h2 id="h-preview">Preview</h2>
-              <span className="hint">{size.label}, exports at {size.w}×{size.h} · select a slide to edit it</span>
+              <div className="row tight">
+                <span className="hint">{size.label}, exports at {size.w}×{size.h} · select a slide to fine-tune it</span>
+                {slides.some((x) => !x.img) && (
+                  <button type="button" className="btn ghost small" onClick={addMissingPhotos} disabled={busyNow}>Add photos to empty slides</button>
+                )}
+              </div>
             </div>
             {rl && s0 && (
               <>
@@ -577,12 +744,15 @@ export default function App() {
         open={settingsOpen}
         apiKey={apiKey}
         remembered={apiKeyRemembered()}
+        photos={photoSettings}
         onClose={() => setSettingsOpen(false)}
-        onSave={(k, remember) => {
+        onSave={(k, remember, ps) => {
           saveApiKey(k, remember);
+          savePhotoSettings(ps);
           setApiKey(k);
+          setPhotoSettings(ps);
           setSettingsOpen(false);
-          say(k ? 'API key saved. You can write with AI now.' : 'API key removed.');
+          say(k || photoKey(ps) ? 'Settings saved.' : 'Keys removed.');
         }}
       />
     </div>

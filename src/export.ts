@@ -147,7 +147,7 @@ function easeInOut(t: number) {
 }
 
 /** Reads an image file, shrinking it so projects stay small enough to save in the browser. */
-export function readImageFile(file: File, maxSide = 1600, type = 'image/jpeg'): Promise<string> {
+export function readImageFile(file: Blob, maxSide = 1600, type = 'image/jpeg'): Promise<string> {
   return new Promise((res, rej) => {
     const url = URL.createObjectURL(file);
     const im = new Image();
